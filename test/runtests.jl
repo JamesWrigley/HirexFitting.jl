@@ -22,6 +22,13 @@ using HirexFitting: HirexFitting as HF, gaussian, double_gaussian, fit_gaussian
     @test fit_gaussian(ys) ≈ repeat([1.0, 50.0, 9040.0, 5.0], 1, 2) rtol=1e-6
     ys_nolookup = DimArray(parent(ys), (X(DimensionalData.NoLookup()), Dim{:trainId}(1:2)))
     @test fit_gaussian(ys_nolookup)[3, :] ≈ [81.0, 81.0] rtol=1e-6
+
+    # More than one other dimension, e.g. pulses within trains
+    ys3 = DimArray(repeat(parent(y), 1, 2, 3), (X(energies), Dim{:pulseIndex}(1:2), Dim{:trainId}(1:3)))
+    fits = fit_gaussian(ys3)
+    @test dims(fits) == (Dim{:param}([:y0, :A, :mu, :sigma]), dims(ys3)[2:3]...)
+    @test fits ≈ repeat([1.0, 50.0, 9040.0, 5.0], 1, 2, 3) rtol=1e-6
+    @test fit_gaussian(parent(ys3))[3, :, :] ≈ fill(81.0, 2, 3) rtol=1e-6
 end
 
 @testset "double_gaussian" begin

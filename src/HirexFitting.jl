@@ -380,14 +380,20 @@ function fit_gaussian!(output, ydatas::AbstractMatrix{T}; f=gaussian, xdata=1:si
     output
 end
 
-function fit_gaussian(ydatas::AbstractDimMatrix; f=gaussian, xdata=dim_xdata(ydatas), kwargs...)
-    output = fill(eltype(ydatas)(NaN), (Dim{:param}(param_names(f)), dims(ydatas, 2)))
-    fit_gaussian!(output, parent(ydatas); f, xdata, kwargs...)
+# N-dimensional arrays are fitted along the first dimension (the pixels), the other dimensions
+# are kept in the output.
+function fit_gaussian(ydatas::AbstractDimArray; f=gaussian, xdata=dim_xdata(ydatas), kwargs...)
+    out = fill(eltype(ydatas)(NaN), (Dim{:param}(param_names(f)), otherdims(ydatas, dims(ydatas, 1))...))
+    reshaped_out = reshape(parent(out), size(out, 1), :)
+    reshaped_ydatas = reshape(parent(ydatas), size(ydatas, 1), :)
+    fit_gaussian!(reshaped_out, reshaped_ydatas; f, xdata, kwargs...)
+
+    out
 end
 
-function fit_gaussian(ydatas::AbstractMatrix; f=gaussian, kwargs...)
-    output = fill(eltype(ydatas)(NaN), (Dim{:param}(param_names(f)), Dim{:dim_1}(size(ydatas, 2))))
-    fit_gaussian!(output, ydatas; f, kwargs...)
+function fit_gaussian(ydatas::AbstractArray; kwargs...)
+    other_dims = ntuple(i -> Dim{Symbol(:dim_, i)}(), ndims(ydatas) - 1)
+    fit_gaussian(DimArray(ydatas, (Dim{:pixel}(), other_dims...)); kwargs...)
 end
 
 function r2(data::AbstractVector, params::AbstractVector)
