@@ -155,7 +155,11 @@ function create_cache(f, xdata, ydata, sigma)
     alg = NLS.NonlinearSolvePolyAlgorithm((polyalg.algs[2], polyalg.algs[3]))
     prob = NonlinearCurveFitProblem(nlfunc, u0, xdata, ydata, sigma)
 
-    CurveFit.init(prob, alg)
+    # abstol is the step-norm tolerance for the solver's stall check, which is how noisy fits
+    # terminate. NonlinearSolve's default is eps(T)^(4/5) (≈2.9e-6 for Float32), smaller than
+    # the Float32 spacing at typical parameter values (eps(400f0) ≈ 3e-5), so Float32 fits would
+    # otherwise jitter at the optimum until MaxIters.
+    CurveFit.init(prob, alg; abstol=1e-4)
 end
 
 function finite_mask!(workspace::FitWorkspace, xdata, ydata, sigma)
