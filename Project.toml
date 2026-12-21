@@ -13,6 +13,12 @@ OhMyThreads = "67456a42-1dca-4109-a031-0a68de7e3ad5"
 Peaks = "18e31ff7-3703-566c-8e60-38913d67486b"
 PrecompileTools = "aea7be01-6a6a-4083-8856-8a6e6704d82a"
 
+[weakdeps]
+PythonCall = "6099a3de-0909-46bc-b1f4-468b9a2dfc0d"
+
+[extensions]
+HirexFittingPythonCallExt = "PythonCall"
+
 [compat]
 ADTypes = "1.21.0"
 DimensionalData = "0.30"
@@ -20,9 +26,11 @@ MKL = "0.9.0"
 NaNStatistics = "0.6.49, 1"
 OhMyThreads = "0.8.2"
 PrecompileTools = "1.2.1"
+PythonCall = "0.9, 1"
 
 [extras]
+PythonCall = "6099a3de-0909-46bc-b1f4-468b9a2dfc0d"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["PythonCall", "Test"]

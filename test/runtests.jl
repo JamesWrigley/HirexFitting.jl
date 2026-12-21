@@ -1,4 +1,5 @@
 using Test
+using PythonCall
 using DimensionalData
 using HirexFitting: HirexFitting as HF, gaussian, double_gaussian, fit_gaussian
 
@@ -36,4 +37,15 @@ end
         @test fitted.mu ≈ expected[2] rtol=1e-3
         @test fitted.sigma ≈ expected[3] rtol=1e-3
     end
+end
+
+@testset "PythonCall extension" begin
+    xr = pyimport("xarray")
+    energies = collect(range(9000.0, step=0.5, length=200))
+    y = [gaussian(x, 1.0, 50.0, 9040.0, 5.0) for x in energies]
+    da = xr.DataArray(y, dims=("pixel",), coords=pydict(Dict("pixel" => energies)))
+
+    @test fit_gaussian(da) ≈ [1.0, 50.0, 9040.0, 5.0] rtol=1e-6
+    # From Python via juliacall the DataArray arrives as a PyIterable
+    @test fit_gaussian(PyIterable(da)) ≈ [1.0, 50.0, 9040.0, 5.0] rtol=1e-6
 end
