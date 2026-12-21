@@ -73,9 +73,9 @@ parameter_count(::typeof(double_gaussian)) = 6
 
 # Row names of the `:param` dimension when fitting a matrix. `gaussian_nobaseline` fits
 # are stored with `y0 = 0`.
-param_names(::typeof(gaussian)) = [:y0, :A, :mu, :sigma]
+param_names(::typeof(gaussian)) = ["y0", "A", "mu", "sigma"]
 param_names(::typeof(gaussian_nobaseline)) = param_names(gaussian)
-param_names(::typeof(double_gaussian)) = [:A_seeding, :mu_seeding, :sigma_seeding, :A_sase, :mu_sase, :sigma_sase]
+param_names(::typeof(double_gaussian)) = ["A_seeding", "mu_seeding", "sigma_seeding", "A_sase", "mu_sase", "sigma_sase"]
 
 params_struct(::typeof(gaussian), u) = GaussianParams(u)
 params_struct(::typeof(gaussian_nobaseline), u) = GaussianParams(u)
@@ -517,9 +517,9 @@ function find_spikes(data::AbstractDimMatrix, sel=axes(data, 1); w=2, smoothing_
     dim = first(dims(data))
     other_dims = otherdims(data, dim)
     spike_fits = DimArray(fill(NaN32, (4, 10, length.(other_dims)...)),
-                          (Dim{:param}([:y0, :A, :sigma, :mu]), Dim{:spike}(), other_dims...))
+                          (Dim{:param}(["y0", "A", "sigma", "mu"]), Dim{:spike}(), other_dims...))
     spikes = DimArray(fill(NaN32, (5, 10, length.(other_dims)...)),
-        (Dim{:property}([:height, :center, :start, :end, :width]), Dim{:spike}(), other_dims...))
+        (Dim{:property}(["height", "center", "start", "end", "width"]), Dim{:spike}(), other_dims...))
 
     OMT.@tasks for i in CartesianIndices(other_dims)
         @set begin
