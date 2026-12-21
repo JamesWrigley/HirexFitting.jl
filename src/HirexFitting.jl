@@ -9,6 +9,7 @@ import PrecompileTools: @compile_workload
 using ADTypes: AutoForwardDiff
 using CurveFit: CurveFit, NonlinearCurveFitProblem, NonlinearFunction,
     CurveFitSolution, NonlinearSolveFirstOrder as NLS, ScalarModel, solve, solve!
+import NonlinearSolveBase as NSB
 
 
 struct GaussianParams{T}
@@ -112,6 +113,7 @@ struct FitWorkspace{X, Y, S, U, C, F}
     safe_ydata::Y
     safe_sigma::S
     u0::U
+    u0_transformed::U
     caches::Dict{Int, C}
     f::F
 
@@ -131,35 +133,72 @@ struct FitWorkspace{X, Y, S, U, C, F}
         caches = Dict{Int, C}(length(ydata) => cache)
 
         new{typeof(safe_xdata), typeof(safe_ydata), typeof(safe_sigma),
-            typeof(u0), typeof(cache), typeof(f)}(safe_xdata, safe_ydata, safe_sigma, u0, caches, f)
+            typeof(u0), typeof(cache), typeof(f)}(safe_xdata, safe_ydata, safe_sigma, u0, similar(u0), caches, f)
     end
 
     FitWorkspace(ydata::AbstractDimVector; xdata=dim_xdata(ydata), kwargs...) = FitWorkspace(parent(ydata); xdata, kwargs...)
 end
 
-# Default x data for a DimVector: its lookup values, or 1:n if it has no lookup
-function dim_xdata(ydata::AbstractDimVector)
+# Default x data for a DimArray: the lookup values of its first dimension, or 1:n if it
+# has no lookup
+function dim_xdata(ydata::AbstractDimArray)
     l = lookup(ydata, 1)
     if l isa DimensionalData.NoLookup
-        1:length(ydata)
+        1:size(ydata, 1)
     else
         parent(l)
     end
 end
 
+# Parameter bounds, in the units of the x data. `nothing` means unbounded.
+param_bounds(::Union{typeof(gaussian), typeof(gaussian_nobaseline)}, xdata) = (nothing, nothing)
+
+function param_bounds(::typeof(double_gaussian), xdata)
+    xmin, xmax = extrema(xdata)
+    dx = (xmax - xmin) / max(1, length(xdata) - 1)
+    lb = [0, xmin, dx / 20, 0, xmin, 3dx]
+    ub = [Inf, xmax, 5dx, Inf, xmax, (xmax - xmin) / 2]
+    lb, ub
+end
+
+function create_solver(::Union{typeof(gaussian), typeof(gaussian_nobaseline)}, autodiff)
+    polyalg = NLS.FastShortcutNLLSPolyalg(; autodiff)
+    alg = NLS.NonlinearSolvePolyAlgorithm((polyalg.algs[2], polyalg.algs[3]))
+    alg, (;)
+end
+
+function create_solver(::typeof(double_gaussian), autodiff)
+    # Noisy fits only terminate through the stall check, so a short stall window saves
+    # most of the iterations
+    termination_condition = NSB.AbsNormSafeBestTerminationMode(NSB.L2_NORM; max_stalled_steps=5)
+    NLS.LevenbergMarquardt(; autodiff), (; termination_condition)
+end
+
+# The bounds are fixed when the cache is created, from the x data it is created with
 function create_cache(f, xdata, ydata, sigma)
     u0 = zeros(eltype(ydata), parameter_count(f))
     nlfunc = NonlinearFunction{true}(ScalarModel(f); resid_prototype=similar(ydata))
     autodiff = AutoForwardDiff(; chunksize = NLS.pickchunksize(parameter_count(f)))
-    polyalg = NLS.FastShortcutNLLSPolyalg(; autodiff)
-    alg = NLS.NonlinearSolvePolyAlgorithm((polyalg.algs[2], polyalg.algs[3]))
-    prob = NonlinearCurveFitProblem(nlfunc, u0, xdata, ydata, sigma)
+    alg, solve_kwargs = create_solver(f, autodiff)
+    lb, ub = param_bounds(f, xdata)
+    prob = NonlinearCurveFitProblem(nlfunc, u0, xdata, ydata, sigma; lb, ub)
 
     # abstol is the step-norm tolerance for the solver's stall check, which is how noisy fits
     # terminate. NonlinearSolve's default is eps(T)^(4/5) (≈2.9e-6 for Float32), smaller than
     # the Float32 spacing at typical parameter values (eps(400f0) ≈ 3e-5), so Float32 fits would
     # otherwise jitter at the optimum until MaxIters.
-    CurveFit.init(prob, alg; abstol=1e-4)
+    CurveFit.init(prob, alg; abstol=1e-4, solve_kwargs...)
+end
+
+# NonlinearSolve handles the bounds by transforming the parameters to unbounded ones, but
+# its reinit!() doesn't transform u0 like init() does, so we do it ourselves.
+# TODO: remove once a NonlinearSolve release includes the fix.
+function transform_u0!(dest, cache, u0)
+    lb, ub = cache.prob.lb, cache.prob.ub
+    if isnothing(lb)
+        return u0
+    end
+    dest .= NSB._to_unbounded.(NSB._clamp_to_bounds.(u0, lb, ub), lb, ub)
 end
 
 function finite_mask!(workspace::FitWorkspace, xdata, ydata, sigma)
@@ -303,7 +342,8 @@ function fit_gaussian(ydata::AbstractVector; f=gaussian, xdata=1:length(ydata),
     cache = get!(workspace.caches, length(safe_ydata)) do
         create_cache(workspace.f, safe_xdata, safe_ydata, safe_sigma)
     end
-    CurveFit.reinit!(cache; workspace.u0, x=safe_xdata, y=safe_ydata, sigma=safe_sigma)
+    u0 = transform_u0!(workspace.u0_transformed, cache, workspace.u0)
+    CurveFit.reinit!(cache; u0, x=safe_xdata, y=safe_ydata, sigma=safe_sigma)
     sol = solve!(cache)
 
     normalize_params!(workspace.f, sol.u)
@@ -318,15 +358,16 @@ end
 
 fit_gaussian(ydata::AbstractDimVector; xdata=dim_xdata(ydata), kwargs...) = fit_gaussian(parent(ydata); xdata, kwargs...)
 
-function fit_gaussian!(output, ydatas::AbstractMatrix{T}; f=gaussian, scheduler=:greedy, ntasks=30) where {T}
+function fit_gaussian!(output, ydatas::AbstractMatrix{T}; f=gaussian, xdata=1:size(ydatas, 1),
+                       scheduler=:greedy, ntasks=30) where {T}
     OMT.@tasks for (i, y) in enumerate(eachcol(ydatas))
         @set begin
             ntasks = ntasks
             scheduler = scheduler
         end
-        @local workspace = FitWorkspace(first(eachcol(ydatas)); f)
+        @local workspace = FitWorkspace(first(eachcol(ydatas)); f, xdata)
 
-        params = fit_gaussian(y; workspace)::Vector{T}
+        params = fit_gaussian(y; xdata, workspace)::Vector{T}
         if length(params) == size(output, 1)
             output[:, i] = params
         else
@@ -339,10 +380,9 @@ function fit_gaussian!(output, ydatas::AbstractMatrix{T}; f=gaussian, scheduler=
     output
 end
 
-# TODO: use the lookup of the first dimension as the x data, like the DimVector method does
-function fit_gaussian(ydatas::AbstractDimMatrix; f=gaussian, kwargs...)
+function fit_gaussian(ydatas::AbstractDimMatrix; f=gaussian, xdata=dim_xdata(ydatas), kwargs...)
     output = fill(eltype(ydatas)(NaN), (Dim{:param}(param_names(f)), dims(ydatas, 2)))
-    fit_gaussian!(output, parent(ydatas); f, kwargs...)
+    fit_gaussian!(output, parent(ydatas); f, xdata, kwargs...)
 end
 
 function fit_gaussian(ydatas::AbstractMatrix; f=gaussian, kwargs...)
